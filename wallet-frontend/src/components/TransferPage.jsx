@@ -1,6 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Send, ArrowRight, CheckCircle, AlertCircle, Loader2, Hash, RotateCcw } from 'lucide-react';
 import api from '../api';
+
+// crypto.randomUUID needs HTTPS; getRandomValues works everywhere
+const newIdempotencyKey = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
 export default function TransferPage({ profile }) {
   const [step, setStep] = useState(1);
@@ -13,6 +17,9 @@ export default function TransferPage({ profile }) {
   const [mpin, setMpin] = useState(['', '', '', '']);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // One key per payment: kept across retries and Back, replaced when the details change
+  const attempt = useRef(null);
 
   const handles = profile?.handles || [];
   const updateField = (field, value) => setForm(prev => ({ ...prev, [field]: value }));
@@ -34,10 +41,20 @@ export default function TransferPage({ profile }) {
         payload.bankName = form.bankName;
         payload.accountNumber = form.accountNumber;
       }
-      const data = await api.createIntent(payload);
+      const details = JSON.stringify(payload);
+      if (attempt.current?.details !== details) {
+        attempt.current = { details, key: newIdempotencyKey() };
+      }
+      const data = await api.createIntent({ ...payload, idempotencyKey: attempt.current.key });
+      const status = data.transaction?.status;
+      if (status === 'FAILED' || status === 'EXPIRED') {
+        attempt.current = null;
+        throw new Error('The previous attempt did not go through. Please continue again to start a new one.');
+      }
       setOrderId(data.order_id);
       setTxDetails(data.transaction);
-      setStep(2);
+      // A lost response can leave the payment already done: show it instead of asking for the MPIN again
+      setStep(status === 'SUCCESS' ? 3 : 2);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -56,8 +73,11 @@ export default function TransferPage({ profile }) {
     try {
       const data = await api.executeTransfer(orderId, pin);
       setTxDetails(data.transaction);
+      attempt.current = null;
       setStep(3);
     } catch (err) {
+      // 400 means this order failed for good, so going Back must start a new one
+      if (err.status === 400) attempt.current = null;
       setError(err.message);
     } finally {
       setLoading(false);
@@ -81,6 +101,7 @@ export default function TransferPage({ profile }) {
   };
 
   const reset = () => {
+    attempt.current = null;
     setStep(1);
     setForm({ userHandle: '', receiverHandle: '', bankName: '', accountNumber: '', amount: '', remarks: '' });
     setOrderId('');

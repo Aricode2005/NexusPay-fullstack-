@@ -7,6 +7,8 @@ import EmptyState from './ui/EmptyState';
 export default function HistoryPage() {
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [nextCursor, setNextCursor] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState('ALL');
   const [search, setSearch] = useState('');
 
@@ -15,8 +17,19 @@ export default function HistoryPage() {
     try {
       const data = await api.getHistory();
       setTransactions(data.data || []);
+      setNextCursor(data.nextCursor || null);
     } catch { /* ignore */ }
     finally { setLoading(false); }
+  };
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const data = await api.getHistory(nextCursor);
+      setTransactions(prev => [...prev, ...(data.data || [])]);
+      setNextCursor(data.nextCursor || null);
+    } catch { /* ignore */ }
+    finally { setLoadingMore(false); }
   };
 
   useEffect(() => { fetchHistory(); }, []);
@@ -48,7 +61,7 @@ export default function HistoryPage() {
             placeholder="Search by handle, order ID, or amount..."
           />
         </div>
-        <button onClick={fetchHistory} className="text-gray-400 hover:text-gray-600 p-2 rounded-lg hover:bg-gray-100 transition-all" title="Refresh">
+        <button onClick={fetchHistory} disabled={loading || loadingMore} className="text-gray-400 hover:text-gray-600 p-2 rounded-lg hover:bg-gray-100 transition-all" title="Refresh">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
@@ -70,7 +83,7 @@ export default function HistoryPage() {
       </div>
 
       <p className="text-xs text-gray-400">
-        Showing {filtered.length} of {transactions.length} transactions
+        Showing {filtered.length} of {transactions.length} loaded transactions
       </p>
 
       {loading ? (
@@ -119,6 +132,16 @@ export default function HistoryPage() {
             );
           })}
         </div>
+      )}
+
+      {!loading && nextCursor && (
+        <button
+          onClick={loadMore}
+          disabled={loadingMore}
+          className="w-full py-2.5 rounded-xl text-sm font-medium text-indigo-600 bg-white border border-gray-200 hover:bg-gray-50 disabled:opacity-50 transition-all"
+        >
+          {loadingMore ? 'Loading...' : 'Load more'}
+        </button>
       )}
     </div>
   );
