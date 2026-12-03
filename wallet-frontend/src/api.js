@@ -1,4 +1,4 @@
-const API_BASE = 'http://localhost:3000';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
 /**
  * Centralized API client for NexusPay backend.
@@ -28,12 +28,15 @@ class ApiClient {
 
     const res = await fetch(url, opts);
 
-    if ((res.status === 401 || res.status === 403) && this.onUnauthorized) {
+    const data = await res.json();
+
+    // Only a bad token ends the session. Other 401/403s (wrong MPIN, frozen account,
+    // wrong password) are ordinary errors the page should show.
+    if (data.code === 'SESSION_INVALID' && this.onUnauthorized) {
       this.onUnauthorized();
       throw new Error('Session expired. Please login again.');
     }
 
-    const data = await res.json();
     if (!res.ok) {
       const err = new Error(data.error || data.message || 'Request failed');
       err.status = res.status;
@@ -79,8 +82,9 @@ class ApiClient {
     return this.request('POST', '/api/v1/transactions/execute', { order_id, mpin });
   }
 
-  getHistory() {
-    return this.request('GET', '/api/v1/transactions/history');
+  getHistory(cursor = null) {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    return this.request('GET', `/api/v1/transactions/history${query}`);
   }
 
   // ─── Notifications ───────────────────────────────
